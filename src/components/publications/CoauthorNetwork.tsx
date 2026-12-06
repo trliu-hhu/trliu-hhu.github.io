@@ -7,6 +7,7 @@ interface CoauthorNetworkProps {
   publications: Publication[];
   selectedAuthor?: string;
   onSelectAuthor?: (authorName: string) => void;
+  affiliations?: Record<string, string>; // 👈 新增
 }
 
 interface AuthorNode {
@@ -37,6 +38,7 @@ export default function CoauthorNetwork({
   publications,
   selectedAuthor = '',
   onSelectAuthor,
+  affiliations, // 👈 新增
 }: CoauthorNetworkProps) {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [showAllEdges, setShowAllEdges] = useState(true);
@@ -173,6 +175,18 @@ export default function CoauthorNetwork({
     return { nodes: nodeList, edges: edgeList, byId: nodeById, ownerId: detectedOwner };
   }, [publications]);
 
+  const affiliationMap = useMemo(() => {
+    const map = new Map<string, string>();
+    if (!affiliations) return map;
+    for (const [name, org] of Object.entries(affiliations)) {
+      const key = normalizeAuthorKey(name).toLowerCase();
+      if (key && org.trim()) {
+        map.set(key, org.trim());
+      }
+    }
+    return map;
+  }, [affiliations]);
+  
   if (nodes.length <= 1) return null;
 
   const matchedSelected = nodes.find(
@@ -180,6 +194,10 @@ export default function CoauthorNetwork({
   )?.id ?? null;
   const activeId = hoveredId || matchedSelected;
 
+  const activeAffiliation = activeId
+    ? affiliationMap.get(normalizeAuthorKey(activeId).toLowerCase())
+    : undefined;
+  
   const visibleEdges = showAllEdges
     ? edges
     : edges.filter((e) => e.source === ownerId || e.target === ownerId);
@@ -336,7 +354,7 @@ export default function CoauthorNetwork({
           <p className="mt-2 text-xs text-neutral-500 dark:text-neutral-400 flex flex-wrap justify-between gap-2">
             <span>
               {activeId
-                ? `当前查看：${activeId}（共 ${byId.get(activeId)?.count ?? 0} 篇，点击节点可筛选/取消筛选下方论文）`
+                ? `当前查看：${activeId}${activeAffiliation ? `（${activeAffiliation}）` : ''} · 共 ${byId.get(activeId)?.count ?? 0} 篇，点击节点可筛选/取消筛选下方论文`
                 : '提示：点击任意合作者节点，可直接筛选与该作者合作的论文'}
             </span>
             <span>节点大小 = 合作篇数 · 线宽 = 合著次数</span>
