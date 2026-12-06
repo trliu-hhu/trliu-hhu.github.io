@@ -23,10 +23,24 @@ function loadDynamicPageData(slug: string, locale?: string): DynamicPageLocaleDa
   if (pageConfig.type === 'publication') {
     const pubConfig = pageConfig as PublicationPageConfig;
     const bibtex = getBibtexContent(pubConfig.source, locale);
+    let coauthorPublications: ReturnType<typeof parseBibTeX> | undefined;
+
+    if (pubConfig.coauthor_source) {
+      try {
+        const coauthorBibtex = getBibtexContent(pubConfig.coauthor_source, locale);
+        if (coauthorBibtex.trim()) {
+          coauthorPublications = parseBibTeX(coauthorBibtex, locale);
+        }
+      } catch {
+        coauthorPublications = undefined;
+      }
+    }
+
     return {
       type: 'publication',
       config: pubConfig,
       publications: parseBibTeX(bibtex, locale),
+      coauthorPublications,
     };
   }
 
