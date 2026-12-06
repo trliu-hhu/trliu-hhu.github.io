@@ -338,6 +338,9 @@ export default function CoauthorNetwork({
     );
 
   const handleNodeClick = (node: AuthorNode) => {
+    // 本人节点不响应点击
+    if (node.isOwner) return;
+
     const nextPinned = pinnedId === node.id ? null : node.id;
     setPinnedId(nextPinned);
 
@@ -351,7 +354,7 @@ export default function CoauthorNetwork({
     }
 
     // 合作者在下方精选论文里有文章 -> 同步筛选下方列表；否则清空下方筛选避免变空白
-    if (!node.isOwner && hasFeaturedPapers(nextPinned)) {
+    if (hasFeaturedPapers(nextPinned)) {
       onSelectAuthor(nextPinned);
     } else {
       onSelectAuthor('');
@@ -373,7 +376,8 @@ export default function CoauthorNetwork({
   const activeId = hoveredAffiliation ? null : hoveredId || pinnedId;
   const activeAffiliation = activeId ? getNodeAffiliation(activeId) : undefined;
   const pinnedNode = pinnedId ? byId.get(pinnedId) ?? null : null;
-  const pinnedHasFeatured = pinnedNode ? !pinnedNode.isOwner && hasFeaturedPapers(pinnedNode.id) : false;
+  const pinnedHasFeatured = pinnedNode ? hasFeaturedPapers(pinnedNode.id) : false;
+  const collaboratorCount = nodes.filter((n) => !n.isOwner).length;
 
   const visibleEdges = showAllEdges
     ? edges
@@ -394,7 +398,7 @@ export default function CoauthorNetwork({
         <div className="flex items-center gap-3">
           <h2 className="text-sm font-semibold text-primary">合作者网络</h2>
           <span className="text-xs text-neutral-500 dark:text-neutral-400">
-            统计 {mergedPublications.length} 篇论文 · {nodes.length} 位作者
+            统计 {mergedPublications.length} 篇论文 · {collaboratorCount} 位合作者
           </span>
         </div>
         <div className="flex items-center gap-2">
@@ -490,24 +494,27 @@ export default function CoauthorNetwork({
                     <g
                       key={node.id}
                       opacity={dimmed ? 0.22 : 1}
-                      className="cursor-pointer transition-opacity duration-150"
-                      onMouseEnter={() => setHoveredId(node.id)}
-                      onMouseLeave={() => setHoveredId(null)}
-                      onClick={() => handleNodeClick(node)}
+                      className={
+                        node.isOwner
+                          ? 'transition-opacity duration-150'
+                          : 'cursor-pointer transition-opacity duration-150'
+                      }
+                      onMouseEnter={node.isOwner ? undefined : () => setHoveredId(node.id)}
+                      onMouseLeave={node.isOwner ? undefined : () => setHoveredId(null)}
+                      onClick={node.isOwner ? undefined : () => handleNodeClick(node)}
                     >
                       {node.isOwner ? (
                         <>
-                          {showHalo && (
-                            <polygon
-                              points={getStarPoints(node.x, node.y, node.r + 7, (node.r + 7) * 0.43)}
-                              className={nodeColor.text}
-                              fill="currentColor"
-                              fillOpacity={0.22}
-                              strokeLinejoin="round"
-                            />
-                          )}
+                          {/* 本人节点：红色五角星 + 常驻淡淡外光晕，不显示篇数且无悬停/点击详情 */}
                           <polygon
-                            points={getStarPoints(node.x, node.y, node.r + 2, (node.r + 2) * 0.43)}
+                            points={getStarPoints(node.x, node.y, node.r + 7, (node.r + 7) * 0.43)}
+                            className={nodeColor.text}
+                            fill="currentColor"
+                            fillOpacity={isInHoveredOrg ? 0.28 : 0.14}
+                            strokeLinejoin="round"
+                          />
+                          <polygon
+                            points={getStarPoints(node.x, node.y, node.r + 3, (node.r + 3) * 0.43)}
                             className={`${nodeColor.text} stroke-white dark:stroke-neutral-900`}
                             fill="currentColor"
                             strokeWidth={2}
@@ -550,7 +557,7 @@ export default function CoauthorNetwork({
                       )}
                       <text
                         x={node.x}
-                        y={node.y + node.r + (node.isOwner ? 17 : 15)}
+                        y={node.y + node.r + (node.isOwner ? 18 : 15)}
                         textAnchor="middle"
                         fontSize={12}
                         fontWeight={node.isOwner || isActive || isInHoveredOrg ? 600 : 500}
@@ -612,7 +619,7 @@ export default function CoauthorNetwork({
               {hoveredAffiliation
                 ? `当前查看单位：${hoveredAffiliation}（共 ${
                     legendItems.find((i) => i.name === hoveredAffiliation)?.count ?? 0
-                  } 位作者）`
+                  } 位合作者）`
                 : activeId
                   ? `当前查看：${activeId}${activeAffiliation ? `（${activeAffiliation}）` : ''} · 共 ${
                       byId.get(activeId)?.count ?? 0
@@ -622,21 +629,17 @@ export default function CoauthorNetwork({
             <span>节点大小 = 合作篇数 · 线宽 = 合著次数</span>
           </p>
 
-          {/* 点击节点后，在网络图底部直接展示合著论文的年份与标题列表 */}
+          {/* 点击合作者节点后，在网络图底部直接展示合著论文的年份与标题列表 */}
           {pinnedNode && (
             <div className="mt-3 pt-3 border-t border-neutral-200 dark:border-neutral-800">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   <span className="font-semibold text-primary">
-                    {pinnedNode.isOwner
-                      ? `全部收录论文（${pinnedNode.papers.length} 篇）`
-                      : `与 ${pinnedNode.id} 的合著论文（${pinnedNode.papers.length} 篇）`}
+                    与 {pinnedNode.id} 的合著论文（{pinnedNode.papers.length} 篇）
                   </span>
-                  {!pinnedNode.isOwner && (
-                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-neutral-100 dark:bg-neutral-800 text-neutral-500 dark:text-neutral-400">
-                      {pinnedHasFeatured ? '已同步筛选下方列表' : '下方精选列表未包含'}
-                    </span>
-                  )}
+                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-neutral-100 dark:bg-neutral-800 text-neutral-500 dark:text-neutral-400">
+                    {pinnedHasFeatured ? '已同步筛选下方列表' : '下方精选列表未包含'}
+                  </span>
                 </div>
                 <button
                   type="button"
