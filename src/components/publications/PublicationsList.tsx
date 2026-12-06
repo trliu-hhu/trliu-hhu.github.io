@@ -156,6 +156,7 @@ export default function PublicationsList({ config, publications, embedded = fals
 		        <CoauthorNetwork
 		          publications={publications}
 		          selectedAuthor={searchQuery}
+				  affiliations={config.author_affiliations}
 		          onSelectAuthor={(authorName) =>
 		            setSearchQuery((prev) =>
 		              prev.toLowerCase() === authorName.toLowerCase() ? '' : authorName
