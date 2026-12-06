@@ -7,7 +7,7 @@ interface CoauthorNetworkProps {
   publications: Publication[];
   selectedAuthor?: string;
   onSelectAuthor?: (authorName: string) => void;
-  affiliations?: Record<string, string>; // 👈 新增
+  affiliations?: Record<string, string>;
 }
 
 interface AuthorNode {
@@ -25,22 +25,57 @@ interface AuthorEdge {
   weight: number;
 }
 
+interface ColorToken {
+  text: string;
+  dot: string;
+}
+
 const WIDTH = 680;
 const HEIGHT = 320;
 const CX = WIDTH / 2;
 const CY = HEIGHT / 2 - 4;
 
+// 第 0 位留给本人所在单位（红色），其余单位使用不与红色冲突的色板
+const AFFILIATION_PALETTE: ColorToken[] = [
+  { text: 'text-red-600 dark:text-red-500', dot: 'bg-red-600 dark:bg-red-500' },
+  { text: 'text-sky-600 dark:text-sky-400', dot: 'bg-sky-600 dark:bg-sky-400' },
+  { text: 'text-emerald-600 dark:text-emerald-400', dot: 'bg-emerald-600 dark:bg-emerald-400' },
+  { text: 'text-amber-600 dark:text-amber-400', dot: 'bg-amber-600 dark:bg-amber-400' },
+  { text: 'text-violet-600 dark:text-violet-400', dot: 'bg-violet-600 dark:bg-violet-400' },
+  { text: 'text-teal-600 dark:text-teal-400', dot: 'bg-teal-600 dark:bg-teal-400' },
+  { text: 'text-indigo-600 dark:text-indigo-400', dot: 'bg-indigo-600 dark:bg-indigo-400' },
+  { text: 'text-orange-600 dark:text-orange-400', dot: 'bg-orange-600 dark:bg-orange-400' },
+  { text: 'text-cyan-600 dark:text-cyan-400', dot: 'bg-cyan-600 dark:bg-cyan-400' },
+  { text: 'text-fuchsia-600 dark:text-fuchsia-400', dot: 'bg-fuchsia-600 dark:bg-fuchsia-400' },
+];
+
+const DEFAULT_COLOR: ColorToken = {
+  text: 'text-neutral-400 dark:text-neutral-500',
+  dot: 'bg-neutral-400 dark:bg-neutral-500',
+};
+
 function normalizeAuthorKey(name: string): string {
   return name.trim().replace(/\s+/g, ' ');
+}
+
+function getStarPoints(cx: number, cy: number, outerR: number, innerR: number): string {
+  const pts: string[] = [];
+  for (let i = 0; i < 10; i++) {
+    const r = i % 2 === 0 ? outerR : innerR;
+    const angle = (Math.PI / 5) * i - Math.PI / 2;
+    pts.push(`${(cx + Math.cos(angle) * r).toFixed(1)},${(cy + Math.sin(angle) * r).toFixed(1)}`);
+  }
+  return pts.join(' ');
 }
 
 export default function CoauthorNetwork({
   publications,
   selectedAuthor = '',
   onSelectAuthor,
-  affiliations, // 👈 新增
+  affiliations,
 }: CoauthorNetworkProps) {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [hoveredAffiliation, setHoveredAffiliation] = useState<string | null>(null);
   const [showAllEdges, setShowAllEdges] = useState(true);
   const [collapsed, setCollapsed] = useState(false);
 
@@ -186,18 +221,60 @@ export default function CoauthorNetwork({
     }
     return map;
   }, [affiliations]);
-  
+
+  // 按单位分组并分配确定性颜色（本人所在单位优先对应红色，其余按人数降序分配）
+  const { affiliationColorMap, legendItems } = useMemo(() => {
+    const stats = new Map<string, { count: number; hasOwner: boolean }>();
+
+    for (const node of nodes) {
+      const org = affiliationMap.get(normalizeAuthorKey(node.id).toLowerCase());
+      if (!org) continue;
+      const existing = stats.get(org);
+      if (existing) {
+        existing.count += 1;
+        if (node.isOwner) existing.hasOwner = true;
+      } else {
+        stats.set(org, { count: 1, hasOwner: node.isOwner });
+      }
+    }
+
+    const sortedOrgs = Array.from(stats.entries()).sort((a, b) => {
+      if (a[1].hasOwner !== b[1].hasOwner) return a[1].hasOwner ? -1 : 1;
+      return b[1].count - a[1].count || a[0].localeCompare(b[0]);
+    });
+
+    const colorMap = new Map<string, ColorToken>();
+    let otherColorIdx = 1;
+    const items = sortedOrgs.map(([org, info]) => {
+      const color = info.hasOwner
+        ? AFFILIATION_PALETTE[0]
+        : AFFILIATION_PALETTE[1 + ((otherColorIdx++ - 1) % (AFFILIATION_PALETTE.length - 1))];
+      colorMap.set(org, color);
+      return { name: org, count: info.count, hasOwner: info.hasOwner, color };
+    });
+
+    return { affiliationColorMap: colorMap, legendItems: items };
+  }, [nodes, affiliationMap]);
+
   if (nodes.length <= 1) return null;
 
-  const matchedSelected = nodes.find(
-    (n) => n.id.toLowerCase() === selectedAuthor.trim().toLowerCase()
-  )?.id ?? null;
-  const activeId = hoveredId || matchedSelected;
+  const getNodeAffiliation = (authorId: string): string | undefined =>
+    affiliationMap.get(normalizeAuthorKey(authorId).toLowerCase());
 
-  const activeAffiliation = activeId
-    ? affiliationMap.get(normalizeAuthorKey(activeId).toLowerCase())
-    : undefined;
-  
+  const getNodeColor = (node: AuthorNode): ColorToken => {
+    if (node.isOwner) return AFFILIATION_PALETTE[0];
+    const org = getNodeAffiliation(node.id);
+    if (org) {
+      return affiliationColorMap.get(org) ?? DEFAULT_COLOR;
+    }
+    return DEFAULT_COLOR;
+  };
+
+  const matchedSelected =
+    nodes.find((n) => n.id.toLowerCase() === selectedAuthor.trim().toLowerCase())?.id ?? null;
+  const activeId = hoveredAffiliation ? null : hoveredId || matchedSelected;
+  const activeAffiliation = activeId ? getNodeAffiliation(activeId) : undefined;
+
   const visibleEdges = showAllEdges
     ? edges
     : edges.filter((e) => e.source === ownerId || e.target === ownerId);
@@ -254,10 +331,21 @@ export default function CoauthorNetwork({
                   const u = byId.get(edge.source);
                   const v = byId.get(edge.target);
                   if (!u || !v) return null;
-                  const isHighlighted =
-                    Boolean(activeId) &&
-                    (edge.source === activeId || edge.target === activeId);
-                  const dimmed = Boolean(activeId) && !isHighlighted;
+
+                  const edgeTouchesHoveredOrg =
+                    Boolean(hoveredAffiliation) &&
+                    (getNodeAffiliation(edge.source) === hoveredAffiliation ||
+                      getNodeAffiliation(edge.target) === hoveredAffiliation);
+
+                  const isHighlighted = hoveredAffiliation
+                    ? edgeTouchesHoveredOrg
+                    : Boolean(activeId) &&
+                      (edge.source === activeId || edge.target === activeId);
+
+                  const dimmed = hoveredAffiliation
+                    ? !edgeTouchesHoveredOrg
+                    : Boolean(activeId) && !isHighlighted;
+
                   const involvesOwner = u.isOwner || v.isOwner;
 
                   return (
@@ -276,7 +364,9 @@ export default function CoauthorNetwork({
                       }
                       stroke="currentColor"
                       strokeWidth={1.2 + Math.min(4.5, edge.weight * 0.75)}
-                      strokeOpacity={dimmed ? 0.12 : isHighlighted ? 0.9 : involvesOwner ? 0.55 : 0.35}
+                      strokeOpacity={
+                        dimmed ? 0.12 : isHighlighted ? 0.85 : involvesOwner ? 0.55 : 0.35
+                      }
                       strokeLinecap="round"
                     />
                   );
@@ -285,61 +375,85 @@ export default function CoauthorNetwork({
 
               <g>
                 {nodes.map((node) => {
+                  const nodeOrg = getNodeAffiliation(node.id);
+                  const nodeColor = getNodeColor(node);
+                  const isInHoveredOrg =
+                    Boolean(hoveredAffiliation) && nodeOrg === hoveredAffiliation;
                   const isSelected = matchedSelected === node.id;
                   const isActive = activeId === node.id;
-                  const dimmed = Boolean(activeId) && !connectedSet.has(node.id);
+                  const showHalo = isInHoveredOrg || isSelected || isActive;
+                  const dimmed = hoveredAffiliation
+                    ? !isInHoveredOrg
+                    : Boolean(activeId) && !connectedSet.has(node.id);
 
                   return (
                     <g
                       key={node.id}
-                      opacity={dimmed ? 0.25 : 1}
+                      opacity={dimmed ? 0.22 : 1}
                       className="cursor-pointer transition-opacity duration-150"
                       onMouseEnter={() => setHoveredId(node.id)}
                       onMouseLeave={() => setHoveredId(null)}
                       onClick={() => onSelectAuthor?.(node.id)}
                     >
-                      {(isSelected || isActive) && (
-                        <circle
-                          cx={node.x}
-                          cy={node.y}
-                          r={node.r + 5}
-                          className="text-accent"
-                          fill="currentColor"
-                          fillOpacity={0.18}
-                        />
-                      )}
-                      <circle
-                        cx={node.x}
-                        cy={node.y}
-                        r={node.r}
-                        className={
-                          node.isOwner
-                            ? 'text-accent stroke-white dark:stroke-neutral-900'
-                            : node.count >= 2
-                              ? 'text-sky-600 dark:text-sky-400 stroke-white dark:stroke-neutral-900'
-                              : 'text-neutral-400 dark:text-neutral-500 stroke-white dark:stroke-neutral-900'
-                        }
-                        fill="currentColor"
-                        strokeWidth={2}
-                      />
-                      {node.r >= 11 && (
-                        <text
-                          x={node.x}
-                          y={node.y + 4}
-                          textAnchor="middle"
-                          fontSize={11}
-                          fontWeight={600}
-                          className="fill-white dark:fill-neutral-950 pointer-events-none"
-                        >
-                          {node.count}
-                        </text>
+                      {node.isOwner ? (
+                        <>
+                          {showHalo && (
+                            <polygon
+                              points={getStarPoints(node.x, node.y, node.r + 7, (node.r + 7) * 0.43)}
+                              className={nodeColor.text}
+                              fill="currentColor"
+                              fillOpacity={0.22}
+                              strokeLinejoin="round"
+                            />
+                          )}
+                          <polygon
+                            points={getStarPoints(node.x, node.y, node.r + 2, (node.r + 2) * 0.43)}
+                            className={`${nodeColor.text} stroke-white dark:stroke-neutral-900`}
+                            fill="currentColor"
+                            strokeWidth={2}
+                            strokeLinejoin="round"
+                          />
+                        </>
+                      ) : (
+                        <>
+                          {showHalo && (
+                            <circle
+                              cx={node.x}
+                              cy={node.y}
+                              r={node.r + 5}
+                              className={nodeColor.text}
+                              fill="currentColor"
+                              fillOpacity={0.2}
+                            />
+                          )}
+                          <circle
+                            cx={node.x}
+                            cy={node.y}
+                            r={node.r}
+                            className={`${nodeColor.text} stroke-white dark:stroke-neutral-900`}
+                            fill="currentColor"
+                            strokeWidth={2}
+                          />
+                          {node.r >= 11 && (
+                            <text
+                              x={node.x}
+                              y={node.y + 4}
+                              textAnchor="middle"
+                              fontSize={11}
+                              fontWeight={600}
+                              className="fill-white dark:fill-neutral-950 pointer-events-none"
+                            >
+                              {node.count}
+                            </text>
+                          )}
+                        </>
                       )}
                       <text
                         x={node.x}
-                        y={node.y + node.r + 15}
+                        y={node.y + node.r + (node.isOwner ? 17 : 15)}
                         textAnchor="middle"
                         fontSize={12}
-                        fontWeight={node.isOwner || isActive ? 600 : 500}
+                        fontWeight={node.isOwner || isActive || isInHoveredOrg ? 600 : 500}
                         className="fill-neutral-700 dark:fill-neutral-300 pointer-events-none"
                       >
                         {node.id}
@@ -351,11 +465,59 @@ export default function CoauthorNetwork({
             </svg>
           </div>
 
-          <p className="mt-2 text-xs text-neutral-500 dark:text-neutral-400 flex flex-wrap justify-between gap-2">
+          {legendItems.length > 0 && (
+            <div className="mt-3 pt-3 border-t border-neutral-100 dark:border-neutral-800 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              {legendItems.map((item) => {
+                const isHovered = hoveredAffiliation === item.name;
+                return (
+                  <button
+                    key={item.name}
+                    type="button"
+                    onMouseEnter={() => setHoveredAffiliation(item.name)}
+                    onMouseLeave={() => setHoveredAffiliation(null)}
+                    className={`inline-flex items-center gap-1.5 text-xs px-2 py-0.5 rounded-full transition-colors ${
+                      isHovered
+                        ? 'bg-neutral-100 dark:bg-neutral-800 text-primary font-medium'
+                        : 'text-neutral-600 dark:text-neutral-400 hover:text-primary'
+                    }`}
+                  >
+                    {item.hasOwner ? (
+                      <svg
+                        viewBox="0 0 12 12"
+                        className={`w-3 h-3 shrink-0 ${item.color.text}`}
+                        aria-hidden="true"
+                      >
+                        <polygon
+                          points="6,0.6 7.6,4.1 11.4,4.6 8.6,7.2 9.3,11 6,9.1 2.7,11 3.4,7.2 0.6,4.6 4.4,4.1"
+                          fill="currentColor"
+                        />
+                      </svg>
+                    ) : (
+                      <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${item.color.dot}`} />
+                    )}
+                    <span>{item.name}</span>
+                    {item.count > 1 && (
+                      <span className="text-neutral-400 dark:text-neutral-500">
+                        ({item.count})
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          <p className="mt-2.5 text-xs text-neutral-500 dark:text-neutral-400 flex flex-wrap justify-between gap-2">
             <span>
-              {activeId
-                ? `当前查看：${activeId}${activeAffiliation ? `（${activeAffiliation}）` : ''} · 共 ${byId.get(activeId)?.count ?? 0} 篇，点击节点可筛选/取消筛选下方论文`
-                : '提示：点击任意合作者节点，可直接筛选与该作者合作的论文'}
+              {hoveredAffiliation
+                ? `当前查看单位：${hoveredAffiliation}（共 ${
+                    legendItems.find((i) => i.name === hoveredAffiliation)?.count ?? 0
+                  } 位作者）`
+                : activeId
+                  ? `当前查看：${activeId}${activeAffiliation ? `（${activeAffiliation}）` : ''} · 共 ${
+                      byId.get(activeId)?.count ?? 0
+                    } 篇，点击节点可筛选/取消筛选下方论文`
+                  : '提示：点击任意合作者节点可筛选论文，悬停下方单位图例可高亮同单位作者'}
             </span>
             <span>节点大小 = 合作篇数 · 线宽 = 合著次数</span>
           </p>
