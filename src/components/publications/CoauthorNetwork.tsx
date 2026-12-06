@@ -199,7 +199,7 @@ export default function CoauthorNetwork({
         <div className="flex items-center gap-3">
           <h2 className="text-sm font-semibold text-primary">合作者网络</h2>
           <span className="text-xs text-neutral-500 dark:text-neutral-400">
-            {publications.length} 篇论文 · {nodes.length} 位作者
+            {publications.length} 篇论文 · {nodes.length} 位合作者
           </span>
         </div>
         <div className="flex items-center gap-2">
