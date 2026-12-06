@@ -5,6 +5,7 @@ import { Publication } from '@/types/publication';
 
 interface CoauthorNetworkProps {
   publications: Publication[];
+  networkPublications?: Publication[];
   selectedAuthor?: string;
   onSelectAuthor?: (authorName: string) => void;
   affiliations?: Record<string, string>;
@@ -14,6 +15,7 @@ interface AuthorNode {
   id: string;
   isOwner: boolean;
   count: number;
+  papers: Publication[];
   x: number;
   y: number;
   r: number;
@@ -58,6 +60,10 @@ function normalizeAuthorKey(name: string): string {
   return name.trim().replace(/\s+/g, ' ');
 }
 
+function normalizeTitleKey(title: string): string {
+  return title.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]/g, '');
+}
+
 function getStarPoints(cx: number, cy: number, outerR: number, innerR: number): string {
   const pts: string[] = [];
   for (let i = 0; i < 10; i++) {
@@ -70,25 +76,75 @@ function getStarPoints(cx: number, cy: number, outerR: number, innerR: number): 
 
 export default function CoauthorNetwork({
   publications,
+  networkPublications,
   selectedAuthor = '',
   onSelectAuthor,
   affiliations,
 }: CoauthorNetworkProps) {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [pinnedId, setPinnedId] = useState<string | null>(null);
   const [hoveredAffiliation, setHoveredAffiliation] = useState<string | null>(null);
   const [showAllEdges, setShowAllEdges] = useState(true);
   const [collapsed, setCollapsed] = useState(false);
 
+  const affiliationMap = useMemo(() => {
+    const map = new Map<string, string>();
+    if (!affiliations) return map;
+    for (const [name, org] of Object.entries(affiliations)) {
+      const key = normalizeAuthorKey(name).toLowerCase();
+      if (key && org.trim()) {
+        map.set(key, org.trim());
+      }
+    }
+    return map;
+  }, [affiliations]);
+
+  // 记录下方精选论文的标题集合，用于去重合并和打“精选”标记
+  const featuredTitleKeys = useMemo(() => {
+    const set = new Set<string>();
+    for (const pub of publications) {
+      const key = normalizeTitleKey(pub.title);
+      if (key) set.add(key);
+    }
+    return set;
+  }, [publications]);
+
+  // 合并精选论文 + Google Scholar 全部论文并按标题去重
+  const mergedPublications = useMemo(() => {
+    const result: Publication[] = [];
+    const seenTitles = new Set<string>();
+
+    const addPub = (pub: Publication) => {
+      const key = normalizeTitleKey(pub.title) || pub.id;
+      if (seenTitles.has(key)) return;
+      seenTitles.add(key);
+      result.push(pub);
+    };
+
+    publications.forEach(addPub);
+    (networkPublications || []).forEach(addPub);
+
+    return result.sort((a, b) => b.year - a.year);
+  }, [publications, networkPublications]);
+
   const { nodes, edges, byId, ownerId } = useMemo(() => {
     const nodeMap = new Map<string, AuthorNode>();
     const edgeMap = new Map<string, AuthorEdge>();
+    const restrictToAffiliated = affiliationMap.size > 0;
     let detectedOwner = '';
 
-    for (const pub of publications) {
+    for (const pub of mergedPublications) {
       const seen = new Set<string>();
       for (const author of pub.authors) {
         const name = normalizeAuthorKey(author.name);
-        if (!name || seen.has(name)) continue;
+        if (!name) continue;
+        const lower = name.toLowerCase();
+
+        // 只保留在 [author_affiliations] 中赋予了单位的作者（以及本人）
+        if (restrictToAffiliated && !affiliationMap.has(lower) && !author.isHighlighted) {
+          continue;
+        }
+        if (seen.has(name)) continue;
         seen.add(name);
 
         if (author.isHighlighted) {
@@ -98,12 +154,14 @@ export default function CoauthorNetwork({
         const existing = nodeMap.get(name);
         if (existing) {
           existing.count += 1;
+          existing.papers.push(pub);
           if (author.isHighlighted) existing.isOwner = true;
         } else {
           nodeMap.set(name, {
             id: name,
             isOwner: Boolean(author.isHighlighted),
             count: 1,
+            papers: [pub],
             x: CX,
             y: CY,
             r: 10,
@@ -208,19 +266,7 @@ export default function CoauthorNetwork({
     }
 
     return { nodes: nodeList, edges: edgeList, byId: nodeById, ownerId: detectedOwner };
-  }, [publications]);
-
-  const affiliationMap = useMemo(() => {
-    const map = new Map<string, string>();
-    if (!affiliations) return map;
-    for (const [name, org] of Object.entries(affiliations)) {
-      const key = normalizeAuthorKey(name).toLowerCase();
-      if (key && org.trim()) {
-        map.set(key, org.trim());
-      }
-    }
-    return map;
-  }, [affiliations]);
+  }, [mergedPublications, affiliationMap]);
 
   // 按单位分组并分配确定性颜色（本人所在单位优先对应红色，其余按人数降序分配）
   const { affiliationColorMap, legendItems } = useMemo(() => {
@@ -270,10 +316,50 @@ export default function CoauthorNetwork({
     return DEFAULT_COLOR;
   };
 
-  const matchedSelected =
-    nodes.find((n) => n.id.toLowerCase() === selectedAuthor.trim().toLowerCase())?.id ?? null;
-  const activeId = hoveredAffiliation ? null : hoveredId || matchedSelected;
+  const hasFeaturedPapers = (authorId: string): boolean =>
+    publications.some((pub) =>
+      pub.authors.some(
+        (a) => normalizeAuthorKey(a.name).toLowerCase() === authorId.toLowerCase()
+      )
+    );
+
+  const handleNodeClick = (node: AuthorNode) => {
+    const nextPinned = pinnedId === node.id ? null : node.id;
+    setPinnedId(nextPinned);
+
+    if (!onSelectAuthor) return;
+
+    if (!nextPinned) {
+      if (selectedAuthor.trim().toLowerCase() === node.id.toLowerCase()) {
+        onSelectAuthor('');
+      }
+      return;
+    }
+
+    // 合作者在下方精选论文里有文章 -> 同步筛选下方列表；否则清空下方筛选避免变空白
+    if (!node.isOwner && hasFeaturedPapers(nextPinned)) {
+      onSelectAuthor(nextPinned);
+    } else {
+      onSelectAuthor('');
+    }
+  };
+
+  const clearSelection = () => {
+    const prevPinned = pinnedId;
+    setPinnedId(null);
+    if (
+      onSelectAuthor &&
+      prevPinned &&
+      selectedAuthor.trim().toLowerCase() === prevPinned.toLowerCase()
+    ) {
+      onSelectAuthor('');
+    }
+  };
+
+  const activeId = hoveredAffiliation ? null : hoveredId || pinnedId;
   const activeAffiliation = activeId ? getNodeAffiliation(activeId) : undefined;
+  const pinnedNode = pinnedId ? byId.get(pinnedId) ?? null : null;
+  const pinnedHasFeatured = pinnedNode ? !pinnedNode.isOwner && hasFeaturedPapers(pinnedNode.id) : false;
 
   const visibleEdges = showAllEdges
     ? edges
@@ -294,7 +380,7 @@ export default function CoauthorNetwork({
         <div className="flex items-center gap-3">
           <h2 className="text-sm font-semibold text-primary">合作者网络</h2>
           <span className="text-xs text-neutral-500 dark:text-neutral-400">
-            {publications.length} 篇论文 · {nodes.length} 位合作者
+            统计 {mergedPublications.length} 篇论文 · {nodes.length} 位作者
           </span>
         </div>
         <div className="flex items-center gap-2">
@@ -379,7 +465,7 @@ export default function CoauthorNetwork({
                   const nodeColor = getNodeColor(node);
                   const isInHoveredOrg =
                     Boolean(hoveredAffiliation) && nodeOrg === hoveredAffiliation;
-                  const isSelected = matchedSelected === node.id;
+                  const isSelected = pinnedId === node.id;
                   const isActive = activeId === node.id;
                   const showHalo = isInHoveredOrg || isSelected || isActive;
                   const dimmed = hoveredAffiliation
@@ -393,7 +479,7 @@ export default function CoauthorNetwork({
                       className="cursor-pointer transition-opacity duration-150"
                       onMouseEnter={() => setHoveredId(node.id)}
                       onMouseLeave={() => setHoveredId(null)}
-                      onClick={() => onSelectAuthor?.(node.id)}
+                      onClick={() => handleNodeClick(node)}
                     >
                       {node.isOwner ? (
                         <>
@@ -516,11 +602,70 @@ export default function CoauthorNetwork({
                 : activeId
                   ? `当前查看：${activeId}${activeAffiliation ? `（${activeAffiliation}）` : ''} · 共 ${
                       byId.get(activeId)?.count ?? 0
-                    } 篇，点击节点可筛选/取消筛选下方论文`
-                  : '提示：点击任意合作者节点可筛选论文，悬停下方单位图例可高亮同单位作者'}
+                    } 篇，点击节点查看全部合著论文`
+                  : '提示：点击任意合作者节点可查看合著论文并联动筛选下方列表，悬停单位图例可高亮同单位作者'}
             </span>
             <span>节点大小 = 合作篇数 · 线宽 = 合著次数</span>
           </p>
+
+          {/* 点击节点后，在网络图底部直接展示合著论文的年份与标题列表 */}
+          {pinnedNode && (
+            <div className="mt-3 pt-3 border-t border-neutral-200 dark:border-neutral-800">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="font-semibold text-primary">
+                    {pinnedNode.isOwner
+                      ? `全部收录论文（${pinnedNode.papers.length} 篇）`
+                      : `与 ${pinnedNode.id} 的合著论文（${pinnedNode.papers.length} 篇）`}
+                  </span>
+                  {!pinnedNode.isOwner && (
+                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-neutral-100 dark:bg-neutral-800 text-neutral-500 dark:text-neutral-400">
+                      {pinnedHasFeatured ? '已同步筛选下方列表' : '下方精选列表未包含'}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={clearSelection}
+                  className="text-xs text-neutral-500 hover:text-accent transition-colors"
+                >
+                  清除选中
+                </button>
+              </div>
+
+              <ul className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
+                {pinnedNode.papers.map((paper) => {
+                  const isFeatured = featuredTitleKeys.has(normalizeTitleKey(paper.title));
+                  const venue = paper.journal || paper.conference;
+                  return (
+                    <li
+                      key={`${pinnedNode.id}-${paper.id}-${paper.year}`}
+                      className="flex items-start gap-2 text-xs leading-relaxed"
+                    >
+                      <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400 shrink-0 mt-0.5">
+                        {paper.year}
+                      </span>
+                      <div className="min-w-0">
+                        <span className="text-neutral-800 dark:text-neutral-200">
+                          {paper.title}
+                        </span>
+                        {venue && (
+                          <span className="text-neutral-500 dark:text-neutral-400">
+                            {' '}— {venue}
+                          </span>
+                        )}
+                        {isFeatured && (
+                          <span className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-accent/10 text-accent font-medium">
+                            已展示
+                          </span>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
         </div>
       )}
     </div>
