@@ -16,12 +16,6 @@ title = "关于我"
 
 
 [[sections]]
-id = "news"
-type = "list"
-title = "动态"
-source = "news.toml"
-
-[[sections]]
 id = "featured_publications"
 type = "publications"
 title = "代表性论文"
@@ -35,3 +29,9 @@ order = [
   "Liu2025TAES",
   "Liu2024TFS"
 ]
+
+[[sections]]
+id = "news"
+type = "list"
+title = "动态"
+source = "news.toml"
