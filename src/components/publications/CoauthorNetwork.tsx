@@ -60,6 +60,10 @@ function normalizeAuthorKey(name: string): string {
   return name.trim().replace(/\s+/g, ' ');
 }
 
+function normalizeCompactKey(name: string): string {
+  return name.toLowerCase().replace(/[\s.,'’`"()\-_/]/g, '');
+}
+
 function normalizeTitleKey(title: string): string {
   return title.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]/g, '');
 }
@@ -87,19 +91,23 @@ export default function CoauthorNetwork({
   const [showAllEdges, setShowAllEdges] = useState(true);
   const [collapsed, setCollapsed] = useState(false);
 
-  const affiliationMap = useMemo(() => {
-    const map = new Map<string, string>();
-    if (!affiliations) return map;
+  // 同时建立 单位映射 和 标准姓名映射（自动把 Tian-Run Liu 归并到 Tianrun Liu）
+  const { affiliationMap, canonicalNameMap } = useMemo(() => {
+    const orgMap = new Map<string, string>();
+    const nameMap = new Map<string, string>();
+    if (!affiliations) return { affiliationMap: orgMap, canonicalNameMap: nameMap };
     for (const [name, org] of Object.entries(affiliations)) {
-      const key = normalizeAuthorKey(name).toLowerCase();
-      if (key && org.trim()) {
-        map.set(key, org.trim());
+      const displayName = normalizeAuthorKey(name);
+      const compactKey = normalizeCompactKey(displayName);
+      if (compactKey && org.trim()) {
+        orgMap.set(compactKey, org.trim());
+        nameMap.set(compactKey, displayName);
       }
     }
-    return map;
+    return { affiliationMap: orgMap, canonicalNameMap: nameMap };
   }, [affiliations]);
 
-  // 记录下方精选论文的标题集合，用于去重合并和打“精选”标记
+  // 记录下方精选论文的标题集合，用于去重合并和打“已展示”标记
   const featuredTitleKeys = useMemo(() => {
     const set = new Set<string>();
     for (const pub of publications) {
@@ -136,14 +144,20 @@ export default function CoauthorNetwork({
     for (const pub of mergedPublications) {
       const seen = new Set<string>();
       for (const author of pub.authors) {
-        const name = normalizeAuthorKey(author.name);
-        if (!name) continue;
-        const lower = name.toLowerCase();
+        const rawName = normalizeAuthorKey(author.name);
+        if (!rawName) continue;
+        const compactKey = normalizeCompactKey(rawName);
 
         // 只保留在 [author_affiliations] 中赋予了单位的作者（以及本人）
-        if (restrictToAffiliated && !affiliationMap.has(lower) && !author.isHighlighted) {
+        if (restrictToAffiliated && !affiliationMap.has(compactKey) && !author.isHighlighted) {
           continue;
         }
+
+        // 优先使用 [author_affiliations] 里的标准拼写，自动合并连字符/空格变体
+        const name =
+          canonicalNameMap.get(compactKey) ??
+          (author.isHighlighted && detectedOwner ? detectedOwner : rawName);
+
         if (seen.has(name)) continue;
         seen.add(name);
 
@@ -266,14 +280,14 @@ export default function CoauthorNetwork({
     }
 
     return { nodes: nodeList, edges: edgeList, byId: nodeById, ownerId: detectedOwner };
-  }, [mergedPublications, affiliationMap]);
+  }, [mergedPublications, affiliationMap, canonicalNameMap]);
 
   // 按单位分组并分配确定性颜色（本人所在单位优先对应红色，其余按人数降序分配）
   const { affiliationColorMap, legendItems } = useMemo(() => {
     const stats = new Map<string, { count: number; hasOwner: boolean }>();
 
     for (const node of nodes) {
-      const org = affiliationMap.get(normalizeAuthorKey(node.id).toLowerCase());
+      const org = affiliationMap.get(normalizeCompactKey(node.id));
       if (!org) continue;
       const existing = stats.get(org);
       if (existing) {
@@ -305,7 +319,7 @@ export default function CoauthorNetwork({
   if (nodes.length <= 1) return null;
 
   const getNodeAffiliation = (authorId: string): string | undefined =>
-    affiliationMap.get(normalizeAuthorKey(authorId).toLowerCase());
+    affiliationMap.get(normalizeCompactKey(authorId));
 
   const getNodeColor = (node: AuthorNode): ColorToken => {
     if (node.isOwner) return AFFILIATION_PALETTE[0];
@@ -319,7 +333,7 @@ export default function CoauthorNetwork({
   const hasFeaturedPapers = (authorId: string): boolean =>
     publications.some((pub) =>
       pub.authors.some(
-        (a) => normalizeAuthorKey(a.name).toLowerCase() === authorId.toLowerCase()
+        (a) => normalizeCompactKey(a.name) === normalizeCompactKey(authorId)
       )
     );
 
@@ -330,7 +344,7 @@ export default function CoauthorNetwork({
     if (!onSelectAuthor) return;
 
     if (!nextPinned) {
-      if (selectedAuthor.trim().toLowerCase() === node.id.toLowerCase()) {
+      if (normalizeCompactKey(selectedAuthor) === normalizeCompactKey(node.id)) {
         onSelectAuthor('');
       }
       return;
@@ -350,7 +364,7 @@ export default function CoauthorNetwork({
     if (
       onSelectAuthor &&
       prevPinned &&
-      selectedAuthor.trim().toLowerCase() === prevPinned.toLowerCase()
+      normalizeCompactKey(selectedAuthor) === normalizeCompactKey(prevPinned)
     ) {
       onSelectAuthor('');
     }
