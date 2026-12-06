@@ -1,0 +1,348 @@
+'use client';
+
+import { useMemo, useState } from 'react';
+import { Publication } from '@/types/publication';
+
+interface CoauthorNetworkProps {
+  publications: Publication[];
+  selectedAuthor?: string;
+  onSelectAuthor?: (authorName: string) => void;
+}
+
+interface AuthorNode {
+  id: string;
+  isOwner: boolean;
+  count: number;
+  x: number;
+  y: number;
+  r: number;
+}
+
+interface AuthorEdge {
+  source: string;
+  target: string;
+  weight: number;
+}
+
+const WIDTH = 680;
+const HEIGHT = 320;
+const CX = WIDTH / 2;
+const CY = HEIGHT / 2 - 4;
+
+function normalizeAuthorKey(name: string): string {
+  return name.trim().replace(/\s+/g, ' ');
+}
+
+export default function CoauthorNetwork({
+  publications,
+  selectedAuthor = '',
+  onSelectAuthor,
+}: CoauthorNetworkProps) {
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [showAllEdges, setShowAllEdges] = useState(true);
+  const [collapsed, setCollapsed] = useState(false);
+
+  const { nodes, edges, byId, ownerId } = useMemo(() => {
+    const nodeMap = new Map<string, AuthorNode>();
+    const edgeMap = new Map<string, AuthorEdge>();
+    let detectedOwner = '';
+
+    for (const pub of publications) {
+      const seen = new Set<string>();
+      for (const author of pub.authors) {
+        const name = normalizeAuthorKey(author.name);
+        if (!name || seen.has(name)) continue;
+        seen.add(name);
+
+        if (author.isHighlighted) {
+          detectedOwner = name;
+        }
+
+        const existing = nodeMap.get(name);
+        if (existing) {
+          existing.count += 1;
+          if (author.isHighlighted) existing.isOwner = true;
+        } else {
+          nodeMap.set(name, {
+            id: name,
+            isOwner: Boolean(author.isHighlighted),
+            count: 1,
+            x: CX,
+            y: CY,
+            r: 10,
+          });
+        }
+      }
+
+      const uniqueAuthors = Array.from(seen);
+      for (let i = 0; i < uniqueAuthors.length; i++) {
+        for (let j = i + 1; j < uniqueAuthors.length; j++) {
+          const [a, b] = [uniqueAuthors[i], uniqueAuthors[j]].sort();
+          const key = `${a}|||${b}`;
+          const existingEdge = edgeMap.get(key);
+          if (existingEdge) {
+            existingEdge.weight += 1;
+          } else {
+            edgeMap.set(key, { source: a, target: b, weight: 1 });
+          }
+        }
+      }
+    }
+
+    const nodeList = Array.from(nodeMap.values()).sort((a, b) => {
+      if (a.isOwner) return -1;
+      if (b.isOwner) return 1;
+      return b.count - a.count || a.id.localeCompare(b.id);
+    });
+    const edgeList = Array.from(edgeMap.values());
+
+    // 确定性初始排布（不使用 Math.random，避免 SSR 水合不一致）
+    const others = nodeList.filter((n) => !n.isOwner);
+    nodeList.forEach((n) => {
+      if (n.isOwner) {
+        n.x = CX;
+        n.y = CY;
+        n.r = 19;
+      } else {
+        const idx = others.indexOf(n);
+        const angle = (2 * Math.PI * idx) / Math.max(1, others.length) - Math.PI / 2;
+        const distScale = n.count >= 3 ? 0.72 : n.count === 2 ? 0.88 : 1.0;
+        n.x = CX + Math.cos(angle) * 215 * distScale;
+        n.y = CY + Math.sin(angle) * 110 * distScale;
+        n.r = Math.min(16, 7 + Math.sqrt(n.count) * 3.1);
+      }
+    });
+
+    const nodeById = new Map(nodeList.map((n) => [n.id, n]));
+
+    // 轻量力导向迭代，避免节点与文字重叠
+    for (let iter = 0; iter < 140; iter++) {
+      const fx = new Map<string, number>(nodeList.map((n) => [n.id, 0]));
+      const fy = new Map<string, number>(nodeList.map((n) => [n.id, 0]));
+
+      for (let i = 0; i < nodeList.length; i++) {
+        for (let j = i + 1; j < nodeList.length; j++) {
+          const u = nodeList[i];
+          const v = nodeList[j];
+          let dx = v.x - u.x;
+          const dy = v.y - u.y;
+          if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) dx = 0.5;
+          const effDx = dx / 1.45;
+          const effDy = dy / 0.85;
+          const distSq = effDx * effDx + effDy * effDy + 40;
+          const dist = Math.sqrt(distSq);
+          const rep = 4400 / distSq;
+          const rx = (effDx / dist) * rep * 1.45;
+          const ry = (effDy / dist) * rep * 0.85;
+          fx.set(u.id, (fx.get(u.id) || 0) - rx);
+          fy.set(u.id, (fy.get(u.id) || 0) - ry);
+          fx.set(v.id, (fx.get(v.id) || 0) + rx);
+          fy.set(v.id, (fy.get(v.id) || 0) + ry);
+        }
+      }
+
+      for (const e of edgeList) {
+        const u = nodeById.get(e.source);
+        const v = nodeById.get(e.target);
+        if (!u || !v) continue;
+        const dx = v.x - u.x;
+        const dy = v.y - u.y;
+        const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+        const ideal = Math.max(92, 175 - Math.log2(e.weight + 1) * 28);
+        const k = u.isOwner || v.isOwner ? 0.045 : 0.025;
+        const force = (dist - ideal) * k;
+        const sx = (dx / dist) * force;
+        const sy = (dy / dist) * force;
+        fx.set(u.id, (fx.get(u.id) || 0) + sx);
+        fy.set(u.id, (fy.get(u.id) || 0) + sy);
+        fx.set(v.id, (fx.get(v.id) || 0) - sx);
+        fy.set(v.id, (fy.get(v.id) || 0) - sy);
+      }
+
+      for (const n of nodeList) {
+        if (n.isOwner) continue;
+        const cxPull = (CX - n.x) * 0.006;
+        const cyPull = (CY - n.y) * 0.012;
+        n.x += Math.max(-8, Math.min(8, ((fx.get(n.id) || 0) + cxPull) * 0.18));
+        n.y += Math.max(-8, Math.min(8, ((fy.get(n.id) || 0) + cyPull) * 0.18));
+        n.x = Math.max(82, Math.min(WIDTH - 82, n.x));
+        n.y = Math.max(28, Math.min(HEIGHT - 36, n.y));
+      }
+    }
+
+    return { nodes: nodeList, edges: edgeList, byId: nodeById, ownerId: detectedOwner };
+  }, [publications]);
+
+  if (nodes.length <= 1) return null;
+
+  const matchedSelected = nodes.find(
+    (n) => n.id.toLowerCase() === selectedAuthor.trim().toLowerCase()
+  )?.id ?? null;
+  const activeId = hoveredId || matchedSelected;
+
+  const visibleEdges = showAllEdges
+    ? edges
+    : edges.filter((e) => e.source === ownerId || e.target === ownerId);
+
+  const connectedSet = new Set<string>();
+  if (activeId) {
+    connectedSet.add(activeId);
+    visibleEdges.forEach((e) => {
+      if (e.source === activeId) connectedSet.add(e.target);
+      if (e.target === activeId) connectedSet.add(e.source);
+    });
+  }
+
+  return (
+    <div className="mb-8 bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-800 shadow-sm overflow-hidden">
+      <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 border-b border-neutral-200 dark:border-neutral-800">
+        <div className="flex items-center gap-3">
+          <h2 className="text-sm font-semibold text-primary">合作者网络</h2>
+          <span className="text-xs text-neutral-500 dark:text-neutral-400">
+            {publications.length} 篇论文 · {nodes.length} 位作者
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          {!collapsed && (
+            <button
+              type="button"
+              onClick={() => setShowAllEdges((prev) => !prev)}
+              className="px-2.5 py-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300 hover:border-accent hover:text-accent transition-colors"
+            >
+              {showAllEdges ? '仅看与我连线' : '显示全部连线'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setCollapsed((prev) => !prev)}
+            className="px-2.5 py-1 text-xs rounded-md bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300 hover:text-accent transition-colors"
+          >
+            {collapsed ? '展开' : '收起'}
+          </button>
+        </div>
+      </div>
+
+      {!collapsed && (
+        <div className="p-4">
+          <div className="w-full overflow-x-auto">
+            <svg
+              viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+              className="w-full h-auto max-h-[340px] select-none"
+              role="img"
+              aria-label="论文合作者网络图"
+            >
+              <g>
+                {visibleEdges.map((edge) => {
+                  const u = byId.get(edge.source);
+                  const v = byId.get(edge.target);
+                  if (!u || !v) return null;
+                  const isHighlighted =
+                    Boolean(activeId) &&
+                    (edge.source === activeId || edge.target === activeId);
+                  const dimmed = Boolean(activeId) && !isHighlighted;
+                  const involvesOwner = u.isOwner || v.isOwner;
+
+                  return (
+                    <line
+                      key={`${edge.source}-${edge.target}`}
+                      x1={u.x}
+                      y1={u.y}
+                      x2={v.x}
+                      y2={v.y}
+                      className={
+                        isHighlighted
+                          ? 'text-accent'
+                          : involvesOwner
+                            ? 'text-neutral-400 dark:text-neutral-500'
+                            : 'text-neutral-300 dark:text-neutral-700'
+                      }
+                      stroke="currentColor"
+                      strokeWidth={1.2 + Math.min(4.5, edge.weight * 0.75)}
+                      strokeOpacity={dimmed ? 0.12 : isHighlighted ? 0.9 : involvesOwner ? 0.55 : 0.35}
+                      strokeLinecap="round"
+                    />
+                  );
+                })}
+              </g>
+
+              <g>
+                {nodes.map((node) => {
+                  const isSelected = matchedSelected === node.id;
+                  const isActive = activeId === node.id;
+                  const dimmed = Boolean(activeId) && !connectedSet.has(node.id);
+
+                  return (
+                    <g
+                      key={node.id}
+                      opacity={dimmed ? 0.25 : 1}
+                      className="cursor-pointer transition-opacity duration-150"
+                      onMouseEnter={() => setHoveredId(node.id)}
+                      onMouseLeave={() => setHoveredId(null)}
+                      onClick={() => onSelectAuthor?.(node.id)}
+                    >
+                      {(isSelected || isActive) && (
+                        <circle
+                          cx={node.x}
+                          cy={node.y}
+                          r={node.r + 5}
+                          className="text-accent"
+                          fill="currentColor"
+                          fillOpacity={0.18}
+                        />
+                      )}
+                      <circle
+                        cx={node.x}
+                        cy={node.y}
+                        r={node.r}
+                        className={
+                          node.isOwner
+                            ? 'text-accent stroke-white dark:stroke-neutral-900'
+                            : node.count >= 2
+                              ? 'text-sky-600 dark:text-sky-400 stroke-white dark:stroke-neutral-900'
+                              : 'text-neutral-400 dark:text-neutral-500 stroke-white dark:stroke-neutral-900'
+                        }
+                        fill="currentColor"
+                        strokeWidth={2}
+                      />
+                      {node.r >= 11 && (
+                        <text
+                          x={node.x}
+                          y={node.y + 4}
+                          textAnchor="middle"
+                          fontSize={11}
+                          fontWeight={600}
+                          className="fill-white dark:fill-neutral-950 pointer-events-none"
+                        >
+                          {node.count}
+                        </text>
+                      )}
+                      <text
+                        x={node.x}
+                        y={node.y + node.r + 15}
+                        textAnchor="middle"
+                        fontSize={12}
+                        fontWeight={node.isOwner || isActive ? 600 : 500}
+                        className="fill-neutral-700 dark:fill-neutral-300 pointer-events-none"
+                      >
+                        {node.id}
+                      </text>
+                    </g>
+                  );
+                })}
+              </g>
+            </svg>
+          </div>
+
+          <p className="mt-2 text-xs text-neutral-500 dark:text-neutral-400 flex flex-wrap justify-between gap-2">
+            <span>
+              {activeId
+                ? `当前查看：${activeId}（共 ${byId.get(activeId)?.count ?? 0} 篇，点击节点可筛选/取消筛选下方论文）`
+                : '提示：点击任意合作者节点，可直接筛选与该作者合作的论文'}
+            </span>
+            <span>节点大小 = 合作篇数 · 线宽 = 合著次数</span>
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
