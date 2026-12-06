@@ -1,5 +1,5 @@
 'use client';
-
+import CoauthorNetwork from './CoauthorNetwork';
 import { useState, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import Image from 'next/image';
@@ -151,6 +151,19 @@ export default function PublicationsList({ config, publications, embedded = fals
 )}
             </div>
 
+			{/* 👇 把这一段插在这里 */}
+		      {!embedded && (
+		        <CoauthorNetwork
+		          publications={publications}
+		          selectedAuthor={searchQuery}
+		          onSelectAuthor={(authorName) =>
+		            setSearchQuery((prev) =>
+		              prev.toLowerCase() === authorName.toLowerCase() ? '' : authorName
+		            )
+		          }
+		        />
+		      )}
+			
             {/* Search and Filter Controls */}
             <div className="mb-8 space-y-4">
                 <div className="flex flex-col sm:flex-row gap-4">
