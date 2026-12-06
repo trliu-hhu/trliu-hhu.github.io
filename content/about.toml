@@ -26,3 +26,18 @@ id = "news"
 type = "list"
 title = "动态"
 source = "news.toml"
+
+[[sections]]
+id = "featured_publications"
+type = "publications"
+title = "代表性论文"
+filter = "selected"
+limit = 5
+# 按重要性从高到低排列（示例顺序，可按你的需要调整）
+order = [
+  "Liu2026TAC",
+  "Liu2026AUTO",
+  "Liu2026TVT",
+  "Liu2025TAES",
+  "Liu2024TFS"
+]
