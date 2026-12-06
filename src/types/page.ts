@@ -7,6 +7,7 @@ export interface BasePageConfig {
 export interface PublicationPageConfig extends BasePageConfig {
     type: 'publication';
     source: string;
+    coauthor_source?: string; // 👈 新增这一行
     author_affiliations?: Record<string, string>; // 👈 新增这一行
 }
 
