@@ -40,9 +40,19 @@ function processSections(sections: SectionConfig[], locale?: string): SectionCon
       case 'publications': {
         const bibtex = getBibtexContent('publications.bib', locale);
         const allPubs = parseBibTeX(bibtex, locale);
-        const filteredPubs = section.filter === 'selected'
+        let filteredPubs = section.filter === 'selected'
           ? allPubs.filter((p) => p.selected)
           : allPubs;
+
+        if (section.order && section.order.length > 0) {
+          const orderMap = new Map(section.order.map((id, idx) => [id, idx]));
+          filteredPubs = [...filteredPubs].sort((a, b) => {
+            const idxA = orderMap.get(a.id) ?? Number.POSITIVE_INFINITY;
+            const idxB = orderMap.get(b.id) ?? Number.POSITIVE_INFINITY;
+            return idxA - idxB;
+          });
+        }
+
         return {
           ...section,
           publications: filteredPubs.slice(0, section.limit || 5),
