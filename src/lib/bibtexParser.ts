@@ -134,7 +134,8 @@ function getHighlightNames(locale?: string): string[] {
   };
 
   addName(baseConfig.author.name);
-
+  addName('Tianrun Liu'); // 👈 补上这一行（自动同时兼容 Tianrun Liu / Tian-Run Liu / Liu, Tianrun）
+  
   if (runtimeI18n.enabled) {
     runtimeI18n.locales.forEach((localeCode) => {
       const localizedConfig = getConfig(localeCode);
