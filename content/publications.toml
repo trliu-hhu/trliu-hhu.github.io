@@ -5,3 +5,14 @@ description = """
 更多论文见 <a href="https://scholar.google.com.hk/citations?user=MnvjhpcAAAAJ&hl=zh-CN" target="_blank" style="color: #3b82f6; text-decoration: underline;">Google Scholar</a>
 """
 source = "publications.bib"
+
+[author_affiliations]
+"Tianrun Liu" = "Hohai University"
+"Yang-Yang Chen" = "Southeast University"
+"Xiaohua Ge" = "Swinburne University of Technology"
+"Ya Zhang" = "Southeast University"
+"Kaiwen Chen" = "Imperial College London"
+"Alessandro Astolfi" = "King Abdullah University of Science and Technology"
+"Shihua Li" = "Southeast University"
+"Guanghui Wen" = "Southeast University"
+"Faxiang Zhang" = "Kunming University of Science and Technology"
