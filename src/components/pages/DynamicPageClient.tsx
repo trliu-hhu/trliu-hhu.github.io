@@ -38,7 +38,11 @@ export default function DynamicPageClient({ dataByLocale, defaultLocale }: Dynam
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
       {pageData.type === 'publication' && (
-        <PublicationsList config={pageData.config} publications={pageData.publications} />
+        <PublicationsList 
+          config={pageData.config} 
+          publications={pageData.publications}
+          coauthorPublications={pageData.coauthorPublications}
+          />
       )}
       {pageData.type === 'text' && (
         <TextPage config={pageData.config} content={pageData.content} />
