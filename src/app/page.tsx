@@ -13,6 +13,7 @@ interface SectionConfig {
   source?: string;
   filter?: string;
   limit?: number;
+  order?: string[]; // 👈 补上这一行
   content?: string;
   publications?: Publication[];
   items?: NewsItem[];
