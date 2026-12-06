@@ -96,10 +96,16 @@ function formatAndCleanBibtex(pub: Publication): string {
 interface PublicationsListProps {
     config: PublicationPageConfig;
     publications: Publication[];
+	coauthorPublications?: Publication[]; // 👈 新增
     embedded?: boolean;
 }
 
-export default function PublicationsList({ config, publications, embedded = false }: PublicationsListProps) {
+export default function PublicationsList({
+    config,
+    publications,
+    coauthorPublications, // 👈 新增
+    embedded = false,
+}: PublicationsListProps) {
     const messages = useMessages();
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedYear, setSelectedYear] = useState<number | 'all'>('all');
@@ -153,17 +159,14 @@ export default function PublicationsList({ config, publications, embedded = fals
 
 			{/* 👇 把这一段插在这里 */}
 		      {!embedded && (
-		        <CoauthorNetwork
-		          publications={publications}
-		          selectedAuthor={searchQuery}
-				  affiliations={config.author_affiliations}
-		          onSelectAuthor={(authorName) =>
-		            setSearchQuery((prev) =>
-		              prev.toLowerCase() === authorName.toLowerCase() ? '' : authorName
-		            )
-		          }
-		        />
-		      )}
+        <CoauthorNetwork
+          publications={publications}
+          networkPublications={coauthorPublications}
+          selectedAuthor={searchQuery}
+          affiliations={config.author_affiliations}
+          onSelectAuthor={(authorName) => setSearchQuery(authorName)}
+        />
+      )}
 			
             {/* Search and Filter Controls */}
             <div className="mb-8 space-y-4">
