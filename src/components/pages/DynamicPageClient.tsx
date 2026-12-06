@@ -12,7 +12,12 @@ import {
 import { useLocaleStore } from '@/lib/stores/localeStore';
 
 export type DynamicPageLocaleData =
-  | { type: 'publication'; config: PublicationPageConfig; publications: Publication[] }
+| {
+      type: 'publication';
+      config: PublicationPageConfig;
+      publications: Publication[];
+      coauthorPublications?: Publication[]; // 👈 新增
+    }
   | { type: 'text'; config: TextPageConfig; content: string }
   | { type: 'card'; config: CardPageConfig };
 
